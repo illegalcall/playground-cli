@@ -1,5 +1,100 @@
 # playground-cli
 
+## 0.28.4
+
+### Patch Changes
+
+- af06348: Read-only registry queries (`playground mod` browse/metadata, registry username lookups) now dry-run with pallet-revive's keyless pallet account as origin instead of Alice's dev account, matching `@parity/product-sdk-contracts`' query fallback origin.
+
+## 0.28.3
+
+### Patch Changes
+
+- f4d9846: Fix runaway memory growth in lingering `playground init` processes. The 4 GB memory watchdog now runs for every command by default (previously only `deploy`, `mod`, and `contract`), so a process whose event loop gets starved by a leaked subscription is killed with an actionable message instead of growing to tens of GB and freezing the machine. Also plugs the session-probe adapter leak in `playground init`: the login adapter's WebSocket is now released on the already-logged-in path, on probe failure, and after the QR login completes.
+
+## 0.28.2
+
+### Patch Changes
+
+- 1ce9610: Sync the `@w3s/playground-registry` CDM snapshot to v3 (`0x9938255f40485B25641C9bc263aa8E0bAE8c202d`), picking up the registry's new on-chain sorted-index read methods (`getTopStarred` / `getTopModded`) added for the most-starred and most-modded Apps-tab sorts.
+
+## 0.28.1
+
+### Patch Changes
+
+- f5c9395: `playground mod` now shows a community-code notice before downloading an app: a callout above the interactive picker list, and the same notice on the setup screen for the direct `playground mod <domain>` path. It tells users that apps are community-published open source, not reviewed, and that modding runs the app's setup script on their machine. Also, the moddable prompt in `playground deploy` now defaults its cursor to yes.
+
+## 0.28.0
+
+### Minor Changes
+
+- c104fb2: Sign transactions through the Polkadot app's native transaction builder (product-sdk 0.9, RFC-0020 `createTransaction`). The wallet now decodes and displays what it signs, and chain-declared signed extensions (`AsPgas`, `AuthorizeValueTransfer`, …) are forwarded to the wallet verbatim — eliminating the "PJS does not support this signed-extension" failures on username claim, deploy, and account mapping.
+
+  Existing logins keep working — no re-pair needed. Resource allowances (Bulletin, Statement Store, smart-contract gas) are re-requested once in a single phone dialog the next time they're needed (the allowance cache moved to the SDK's store).
+
+## 0.27.1
+
+### Patch Changes
+
+- 371889d: Refine the post-install prompt: the "next step" box now surfaces a single canonical command (`playground init`) and notes the `pg` alias once on a dimmed tip line, instead of presenting `playground init` and `pg init` as co-equal commands with a "both work the same" line.
+
+## 0.27.0
+
+### Minor Changes
+
+- b9929d8: Rename the CLI command from `dot` to `playground`, with `pg` as a short alias. Both `playground` and `pg` invoke the same binary, so `playground init` and `pg init` (and every other subcommand) are interchangeable. The curl installer now symlinks both names onto your PATH and prints a yellow "next step" box showing that either command works. Release artifacts are still published as `dot-<os>-<arch>`; only the installed command names changed. The old `dot` command is no longer installed.
+
+## 0.26.2
+
+### Patch Changes
+
+- 372a332: Bump `bulletin-deploy` from `0.7.24` to `0.7.29`. The API surface the CLI
+  consumes (`deploy()`, `DeployContent`/`DeployOptions`/`DeployResult`,
+  `DEFAULT_MNEMONIC`, and the `DotNS` methods `connect`/`checkOwnership`/
+  `getUserPopStatus`/`isTestnet`/`disconnect`) is unchanged across the bump;
+  all upstream changes are additive (new manifest-publish exports, new optional
+  fields). No CLI code changes were required.
+
+## 0.26.1
+
+### Patch Changes
+
+- 0d13595: Point `dot deploy --playground` and `dot mod` at the current CDM meta-registry.
+  The playground-app and playground-constellation migrated to a freshly deployed
+  meta-registry (`0xf62c…`) where the playground-registry contract was redeployed
+  with additive lineage methods (`getLineage`/`getLineageCount`). The CLI was still
+  resolving live contract addresses from the old meta-registry (`0xa7ae…`), so it
+  published to a stale registry the app no longer reads from. The bundled `cdm.json`
+  now targets the new meta-registry and the latest `@w3s/playground-registry` ABI,
+  and `@dotdm/env` is bumped to `2.0.2` so `dot contract` defaults match. The
+  `publish()` signature is unchanged, so mod lineage continues to flow through the
+  `modded_from` argument.
+- 6d2d6dd: Fix `dot deploy --playground` not recording mod lineage on-chain. The
+  `modded_from` argument to the registry `publish()` call was read from a
+  never-set option instead of the `moddedFrom` value `dot mod` captures in
+  `dot.json`, so the contract always received `""` and never awarded the source
+  owner the "your app is modded" XP. The deploy now passes the captured source
+  domain through to the registry.
+
+## 0.26.0
+
+### Minor Changes
+
+- b8ed87f: `dot decentralize` is now interactive when invoked with no `--site` flag.
+  Running `dot decentralize` on its own opens a TUI that walks through a
+  short flow — a yellow "about this command" callout explaining that the
+  command mirrors a live static site (https URL) and republishes it as a
+  .dot site, then prompts for the site URL, a signer (dev / your phone),
+  and a `.dot` name. Domain availability is checked inline against the
+  chain (same path as `dot deploy`); leaving the name blank auto-generates
+  a free hostname-derived label as before. The pipeline then runs the same
+  mirror + Bulletin upload + DotNS register the headless path uses, and
+  prints a final summary card with the live URL, IPFS CID, and gateway.
+
+  `dot decentralize --site=…` (with or without `--dot` / `--suri`) keeps
+  the existing headless contract — the demo service that passes
+  `--suri=//Bob` is unchanged.
+
 ## 0.25.0
 
 ### Minor Changes

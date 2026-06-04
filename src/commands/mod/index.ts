@@ -40,10 +40,10 @@ interface FetchedAppMetadata {
 export const modCommand = new Command("mod")
     .description("Mod a playground app — clone the source as a fresh project to customise")
     .argument("[domain]", "App domain (interactive picker if omitted)")
-    // --suri is retained as a no-op for backcompat. `dot mod` is fully read-only
-    // on the chain side now (browse + metadata lookups go through
-    // getReadOnlyRegistryContract with an Alice-derived dry-run origin), so
-    // there's no signer to feed.
+    // --suri is retained as a no-op for backcompat. `playground mod` is fully
+    // read-only on the chain side now (browse + metadata lookups go through
+    // getReadOnlyRegistryContract with the keyless pallet-revive dry-run
+    // origin), so there's no signer to feed.
     .option("--suri <suri>", "(deprecated, no-op) Signer secret URI")
     .action(async (rawDomain: string | undefined, _opts: { suri?: string }) =>
         runCliCommand("mod", { watchdog: true, hardExit: true }, () => runModCommand(rawDomain)),
@@ -176,7 +176,7 @@ async function runModCommand(rawDomain: string | undefined): Promise<void> {
             console.log("  Next steps:");
             console.log(`  1. cd ${targetDir}`);
             console.log("  2. edit with claude");
-            console.log("  3. dot deploy --playground");
+            console.log("  3. playground deploy --playground");
         }
         if (!ok) process.exitCode = 1;
     } finally {

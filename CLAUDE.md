@@ -30,7 +30,7 @@ These aren't self-evident from reading the code and have bitten us before. Treat
 
 ### Network / env
 
-- **`ACTIVE_TESTNET_ENV = "paseo-next-v2"`** (`src/config.ts`). It's the only env wired up; the others throw "not supported" from `getChainConfig()`. The deploy `--env` flag accepts both the new ids and the legacy `testnet|mainnet` aliases (mapped via `resolveLegacyEnv`). When adding an env, populate `CONFIGS` and verify descriptors exist in `@parity/product-sdk-descriptors`. The `paseo-*` descriptor exports we use today are generated against paseo-next-v2 endpoints despite the unversioned names.
+- **`ACTIVE_TESTNET_ENV = "paseo-next-v2"`** (`src/config.ts`). It's the only env wired up; the others throw "not supported" from `getChainConfig()`. The deploy `--env` flag accepts both the new ids and the legacy `testnet|mainnet` aliases (mapped via `resolveLegacyEnv`). When adding an env, populate `CONFIGS` and verify descriptors exist in `@parity/product-sdk-descriptors`. The `paseo-*` descriptor exports we use today are generated against paseo-next-v2 endpoints despite the unversioned names. The Summit devnet (planned, ~week of Summit) will be a separate `CONFIGS` entry — don't pin `paseo-next-v2` as the permanent network.
 - **All chain URLs / contract addresses live in `src/config.ts`.** Never inline a websocket URL or `0x…` address anywhere else — at mainnet launch we'll flip one switch, not grep the tree.
 - **Username lookup hits `Resources.Consumers` on the People parachain** (`src/utils/username.ts`). Mirrors `@novasamatech/host-papp`'s `createIdentityRpcAdapter`. Pass the SS58 string directly to `getValues([[ss58]])` — do NOT round-trip through `AccountId().dec(ss58)`. The upstream code only does that because its callers pass `0x…` hex; on an SS58 string `Bytes(32).dec` silently corrupts it into a different 32-byte sequence and the lookup fails opaquely as `(lookup failed)`.
 
@@ -41,10 +41,10 @@ These aren't self-evident from reading the code and have bitten us before. Treat
 - **The "dev signer" used in dev mode is bulletin-deploy's `DEFAULT_MNEMONIC` bare-root account, not Substrate's `//Alice`.** The bare-root SS58 (`5DfhGyQd…`) is what bulletin-deploy uses internally for its DEFAULT_MNEMONIC storage + DotNS signing, so the CLI's `createAliceSignerForDevPublish` derives from the same `(mnemonic, path="")` pair via `seedToAccount`. Storage, DotNS, and registry publish all sign as one identity. Substrate's `//Alice` (`5Grwva…`) is a DIFFERENT account — `createDevSigner("Alice")` from `@parity/product-sdk-tx` returns that one. Don't mix them; the `signerModeAlice.test.ts` snapshot guards against regression.
 - **Dev-mode re-publish only works on apps that were first published from dev mode.** `is_authorized_to_republish` accepts `caller == owner OR caller == publisher`. In dev mode the publisher is always Alice (`5DfhGyQd…`), so dev-mode re-deploys of a dev-published app succeed. But an app first published from phone mode has `caller == publisher == user H160`; Alice is neither, so a dev-mode re-deploy reverts `Unauthorized`. To iterate on a phone-published app in dev mode the user must unpublish it from phone mode first. Intentional asymmetry: once a user "owns" an app from their phone, a shared dev key can't touch it.
 - **Build a dedicated Bulletin client with `heartbeatTimeout: 300_000` for the metadata upload.** The shared client from `getConnection()` uses `@parity/product-sdk-chain-client`'s default 40 s heartbeat; a single `TransactionStorage.store` round-trip can exceed that and the socket tears down as `WS halt (3)`. We mirror bulletin-deploy's 300 s heartbeat with a one-off client that gets destroyed immediately after the upload.
-- **`dot deploy` does NOT pass `jsMerkle: true` today.** bulletin-deploy's pure-JS merkleizer produces CARs containing only raw leaves (DAG-PB blocks are silently dropped by `blockstore-core/memory`'s `getAll()` under `rawLeaves: true` + `wrapWithDirectory: true`) → polkadot-desktop parses zero files → sites return 404. We rely on the Kubo binary path until the upstream merkleizer collects all blocks, not just leaves. `dot init` installs `ipfs`. Trade-off: this temporarily breaks the RevX WebContainer story for the main storage upload — flip `jsMerkle: true` back once `merkleizeJS` is fixed.
+- **`playground deploy` does NOT pass `jsMerkle: true` today.** bulletin-deploy's pure-JS merkleizer produces CARs containing only raw leaves (DAG-PB blocks are silently dropped by `blockstore-core/memory`'s `getAll()` under `rawLeaves: true` + `wrapWithDirectory: true`) → polkadot-desktop parses zero files → sites return 404. We rely on the Kubo binary path until the upstream merkleizer collects all blocks, not just leaves. `playground init` installs `ipfs`. Trade-off: this temporarily breaks the RevX WebContainer story for the main storage upload — flip `jsMerkle: true` back once `merkleizeJS` is fixed.
 - **The mobile app wraps `signRaw` data with `<Bytes>…</Bytes>`** (anti-phishing envelope). On paseo-next-v2 this doesn't matter for tx signing: `@parity/product-sdk-terminal@0.2.1+`'s `createSessionSignerForAccount` routes tx payloads through `session.signRaw({ data: { tag: "Payload", value: hex(toSign) } })` — opaque bytes, no `<Bytes>` envelope — so every signed extension declared by the chain (including paseo-next-v2's `AsPgas`) survives end-to-end. Don't reach for `signRaw` to sign extrinsic payloads from anywhere outside the signer; raw-message signing keeps the `Bytes` tag for arbitrary user data. The pre-0.2.1 PJS path failed on v2 with `PJS does not support this signed-extension: AsPgas`.
 - **Signer mode selection lives in one file** (`src/utils/deploy/signerMode.ts`). The mainnet rewrite is a single-file swap; keep that boundary clean.
-- **`src/utils/account/bulletinTopUp.ts` mirrors bulletin-deploy's internal `attemptTestnetTopUp`** so `dot init` front-loads the dev-funder top-up at setup time rather than waiting for the just-in-time call inside `deploy()`. Both flows no-op once the recipient is ≥ 0.1 PAS, so running them back-to-back doesn't double-transfer. Delete the local mirror only once bulletin-deploy surfaces `attemptTestnetTopUp` at the package root — today it's an internal `DotNS` method.
+- **`src/utils/account/bulletinTopUp.ts` mirrors bulletin-deploy's internal `attemptTestnetTopUp`** so `playground init` front-loads the dev-funder top-up at setup time rather than waiting for the just-in-time call inside `deploy()`. Both flows no-op once the recipient is ≥ 0.1 PAS, so running them back-to-back doesn't double-transfer. Delete the local mirror only once bulletin-deploy surfaces `attemptTestnetTopUp` at the package root — today it's an internal `DotNS` method.
 
 ### Accounts: root, product, and what the mobile app shows
 
@@ -56,18 +56,18 @@ These aren't self-evident from reading the code and have bitten us before. Treat
 
 ### Allowances / session
 
-- **`getSessionSigner()` returns an adapter that keeps the Node event loop alive.** Every caller must invoke the returned `destroy()` when done. Forgetting it manifests as `dot <cmd>` hanging after the work visibly finishes.
+- **`getSessionSigner()` returns an adapter that keeps the Node event loop alive.** Every caller must invoke the returned `destroy()` when done. Forgetting it manifests as `playground <cmd>` hanging after the work visibly finishes.
 - **`requestResourceAllocation` lives in a CLI-local shim** (`src/utils/allowances/host.ts`). `@parity/product-sdk-terminal@0.2.1` does NOT yet re-export the RFC-0010 host call at the package root, but the underlying `UserSession` (from `@novasamatech/host-papp`) does — we call it directly via the raw session on `SessionHandle.userSession`. `@parity/product-sdk-host`'s `requestResourceAllocation` is the in-container variant (browser globals required) and won't work from the CLI. Replace the shim when product-sdk-terminal surfaces it externally.
-- **Allowance grant markers live at `~/.polkadot/allowances.json`** (`src/utils/allowances/marker.ts`), mode 0600, sibling to `accounts.json`. RFC-0010 has no on-chain query for allowance status, so we persist `{ env: { ss58Address: { resourceTag: { grantedAt, source } } } }` after a successful host grant. Slot-account private keys for Bulletin / Statement Store live separately in `~/.polkadot/allowance-keys.json` (`src/utils/allowances/slotKeys.ts`), also mode 0600. A marker alone isn't enough to skip `dot init` for slot resources — confirm the matching key exists too. Markers and keys are isolated per env. Keep `source: "host"` as the only value emitted from production code.
-- **Bulletin is not requested through mobile resource allocation in `dot init`.** Until product-sdk exposes the proper terminal host/preimage path, the CLI creates or reuses a locally cached Bulletin slot key and surfaces `bulletinAuthorizationHelp(slot)` against the env's `bulletinAuthorizationUrl`. Always check usability via `hasUsableBulletinSlotAuthorization`, never just `hasSlotAccountKey`.
-- **`dot init --yes` auto-runs at the end of `install.sh`** to skip the interactive QR-scan so non-interactive installers don't block. It installs prerequisites and prints "setup complete", then `install.sh` prints a hint to run `dot init` for the full mobile login. Dep-setup failures surface their exit code so CI runs don't silently pass.
+- **Allowance grant markers live at `~/.polkadot/allowances.json`** (`src/utils/allowances/marker.ts`), mode 0600, sibling to `accounts.json`. RFC-0010 has no on-chain query for allowance status, so we persist `{ env: { ss58Address: { resourceTag: { grantedAt, source } } } }` after a successful host grant. Slot-account private keys for Bulletin / Statement Store live separately in `~/.polkadot/allowance-keys.json` (`src/utils/allowances/slotKeys.ts`), also mode 0600. A marker alone isn't enough to skip `playground init` for slot resources — confirm the matching key exists too. Markers and keys are isolated per env. Keep `source: "host"` as the only value emitted from production code.
+- **Bulletin is not requested through mobile resource allocation in `playground init`.** Until product-sdk exposes the proper terminal host/preimage path, the CLI creates or reuses a locally cached Bulletin slot key and surfaces `bulletinAuthorizationHelp(slot)` against the env's `bulletinAuthorizationUrl`. Always check usability via `hasUsableBulletinSlotAuthorization`, never just `hasSlotAccountKey`.
+- **`playground init --yes` auto-runs at the end of `install.sh`** to skip the interactive QR-scan so non-interactive installers don't block. It installs prerequisites and prints "setup complete", then `install.sh` prints a hint to run `playground init` for the full mobile login. Dep-setup failures surface their exit code so CI runs don't silently pass.
 
 ### CLI surface boundaries
 
 - **`src/utils/deploy/*` and `src/utils/build/*` must not import React or Ink.** They form the SDK surface RevX consumes from a WebContainer. TUI code lives in `src/commands/*/`.
-- **`dot mod` runs signer-less.** `runModCommand` does not call `resolveSigner` — it uses `getReadOnlyRegistryContract(rawClient)` (origin = Alice's SS58) for browse + metadata-uri lookup. The `--suri` flag is a deprecated no-op. Users browse + clone moddable apps without `dot init` / mapping their account. The signed `getRegistryContract(rawClient, signer)` is used only for `registry.publish.tx(...)` in `src/utils/deploy/playground.ts`. Don't drag a user signer back into `dot mod`.
-- **`dot mod` is GitHub-tarball-only and must stay that way.** `src/utils/mod/source.ts` downloads from `codeload.github.com` (no auth, no `git`/`gh` for public repos) and extracts via `node:zlib` + the pure-JS `tar` package. Do NOT re-introduce `git clone` or `gh repo fork` — both re-add a hard tooling dep, and the fork path was specifically removed because GitHub caps you to one fork per source-repo per account. The interactive picker filters out non-moddable apps. The picker does NOT pre-probe each app's repo visibility (would burn the 60 req/hr anonymous GitHub quota); instead `runModCommand` lazy-probes the picked app once via `assertPublicGitHubRepo()` between picker dismount and `SetupScreen` mount.
-- **`dot` never invokes `gh`.** `dot deploy --moddable` reads an existing `origin`, validates it's a public GitHub URL via `HEAD https://github.com/{o}/{r}`, and records it in metadata. No auto-create path. Missing `origin`, private repos, and non-GitHub URLs all hard-fail with actionable messages from `src/utils/deploy/moddable.ts::resolveRepositoryUrl()`. We deliberately do NOT add an interactive `gh auth login` handoff — Ink owns stdout + raw-mode stdin and a `stdio: "inherit"` child would race `useInput` for keystrokes.
+- **`playground mod` runs signer-less.** `runModCommand` does not call `resolveSigner` — it uses `getReadOnlyRegistryContract(rawClient)` (origin = pallet-revive's keyless pallet account, `5EYCAe5ij…`, matching product-sdk's query fallback) for browse + metadata-uri lookup. The `--suri` flag is a deprecated no-op. Users browse + clone moddable apps without `playground init` / mapping their account. The signed `getRegistryContract(rawClient, signer)` is used only for `registry.publish.tx(...)` in `src/utils/deploy/playground.ts`. Don't drag a user signer back into `playground mod`.
+- **`playground mod` is GitHub-tarball-only and must stay that way.** `src/utils/mod/source.ts` downloads from `codeload.github.com` (no auth, no `git`/`gh` for public repos) and extracts via `node:zlib` + the pure-JS `tar` package. Do NOT re-introduce `git clone` or `gh repo fork` — both re-add a hard tooling dep, and the fork path was specifically removed because GitHub caps you to one fork per source-repo per account. The interactive picker filters out non-moddable apps. The picker does NOT pre-probe each app's repo visibility (would burn the 60 req/hr anonymous GitHub quota); instead `runModCommand` lazy-probes the picked app once via `assertPublicGitHubRepo()` between picker dismount and `SetupScreen` mount.
+- **`playground` never invokes `gh`.** `playground deploy --moddable` reads an existing `origin`, validates it's a public GitHub URL via `HEAD https://github.com/{o}/{r}`, and records it in metadata. No auto-create path. Missing `origin`, private repos, and non-GitHub URLs all hard-fail with actionable messages from `src/utils/deploy/moddable.ts::resolveRepositoryUrl()`. We deliberately do NOT add an interactive `gh auth login` handoff — Ink owns stdout + raw-mode stdin and a `stdio: "inherit"` child would race `useInput` for keystrokes.
 - **`metadata.repository` is set ONLY when `--moddable` is opted in.** `runDeploy` takes an explicit `repositoryUrl: string | null` and `publishToPlayground` writes the field iff that param is non-null. Earlier code silently probed `git remote get-url origin` and surprised users — don't reintroduce that behaviour.
 
 ### Runtime / memory
@@ -77,7 +77,7 @@ These aren't self-evident from reading the code and have bitten us before. Treat
 - **Telemetry bootstrap** (`src/bootstrap.ts`) is the FIRST import in `src/index.ts`. It sets `BULLETIN_DEPLOY_USE_AMBIENT_SENTRY=1` and `BULLETIN_DEPLOY_HOST_APP=playground-cli` before `bulletin-deploy` evaluates, then maps `DOT_TELEMETRY`/internal-context detection to `BULLETIN_DEPLOY_TELEMETRY`. Don't leave `BULLETIN_DEPLOY_TELEMETRY` unset while setting the host app: `bulletin-deploy` treats `playground-cli` as an internal host, which would enable deploy telemetry for external users.
 - **Throttle TUI info updates.** bulletin-deploy logs per-chunk, builds stream thousands of lines/sec. `setState`-per-event floods React's reconciler with backpressure (can balloon past 20 GB and freeze the OS). `RunningStage` coalesces "latest info" updates to ≤10/sec via a ref + timer and caps line length at 160 chars. Don't hook raw per-line streams directly into Ink state.
 - **`DeployLogParser.feed()` MUST NOT emit an event per log line.** It's called for every console line bulletin-deploy prints. We emit only for phase-banner matches and `[N/M]` chunk progress; everything else returns `null`. A catch-all `info` emit allocates ~200 bytes × thousands of lines and was a measurable contributor to chunk-upload memory pressure.
-- **`startMemoryWatchdog()` runs for both `dot deploy` and `dot mod`.** Mod's tarball download is a streaming pipe through `node:zlib` + `tar.extract()`; a stuck IPFS gateway or malformed tarball can leak buffers. Any new top-level command doing meaningful I/O should also call `startMemoryWatchdog()` and register `stopWatchdog` via `onProcessShutdown()`.
+- **The memory watchdog runs for EVERY command by default** (`runCliCommand`'s `watchdog` option defaults to true). It is the only guard that survives event-loop starvation: when a leaked polkadot-api subscription enters the microtask-flood state, signal handlers, `hardExit` timers, and `src/index.ts`'s final `process.exit()` all stop firing — the process looks finished but lingers invisibly and grows unbounded. We shipped exactly that in June 2026: `playground init` ran watchdog-less, and three zombie `playground` processes reached 40+ GB each, swapping the laptop to death. Do NOT opt a command out to save the worker thread — it costs one 1 Hz `memoryUsage()` sample. The related session-probe rule: every `createAdapter()` call site must destroy the adapter on EVERY path that doesn't transfer ownership to the caller (`connect()`'s existing-session and probe-throw paths leaked it; `src/utils/auth.connect.test.ts` pins the contract).
 - **`QueryResult<T>` from `@parity/product-sdk-contracts@0.5+` is a discriminated union.** Narrow on `.success` before reading `.value`. On the failure branch `.value` is the runtime's dispatch-error payload (`unknown`). On the success branch `gasRequired` is non-optional. We apply this in `src/utils/contractManifest.ts::resolveLiveContractAddresses`, `src/commands/mod/AppBrowser.tsx`, and `src/commands/mod/SetupScreen.tsx`.
 
 ## Repo conventions
@@ -88,13 +88,13 @@ These aren't self-evident from reading the code and have bitten us before. Treat
 - Do NOT add AI/tool attribution (`Co-Authored-By: Claude`, "Made with Cursor", emoji signatures) to commits, PRs, or generated files. Never embed your name, identity, or tooling provenance anywhere in the repo.
 - Do NOT commit design docs, brainstorming notes, or context dumps (e.g. `context.md`) to the repo — tickets or scratch files outside the tree.
 - Don't mock primitives from `polkadot-api` (`Enum`, encoders) in tests — doing so turns intended coverage into tautology.
-- Long-lived resources (`TerminalAdapter`, `PaseoClient`) have explicit `destroy()` / `destroyConnection()` — always release them, especially from React `useEffect` cleanups. The WebSocket keeps the event loop alive; forgetting a destroy manifests as `dot <cmd>` hanging after the work is visibly finished.
+- Long-lived resources (`TerminalAdapter`, `PaseoClient`) have explicit `destroy()` / `destroyConnection()` — always release them, especially from React `useEffect` cleanups. The WebSocket keeps the event loop alive; forgetting a destroy manifests as `playground <cmd>` hanging after the work is visibly finished.
 
 ## Sentry telemetry
 
 - DSN: `src/telemetry-config.ts::PLAYGROUND_SENTRY_DSN`. Region: EU (`https://de.sentry.io`). Attribute prefix: `cli.`. Spec: `sentry-instrumentation-spec.md` at the repo root (untracked).
 - Org slug: `paritytech`. API token: macOS keychain service `sentry-api-token`.
-- **Helpers — don't reimplement.** `src/telemetry.ts` exports `withCommandTelemetry`, `withRootSpan`, `withSpan` (3-arg `(op, name, fn)` and 4-arg `(op, name, attrs, fn)` overloads), `captureWarning`, `captureException`, `errorMessage`, `sanitizedErrorMessage`. `src/utils/deploy/phase.ts` exports `withDeployPhase`. `src/cli-runtime.ts` exports `runCliCommand` — every command's `.action()` body should be one `runCliCommand(name, options, async () => { ... })` call. Today: `init` runs without `hardExit`/`watchdog`; `build`, `update`, `logout` run with `hardExit` only; `deploy` and `mod` run with both.
+- **Helpers — don't reimplement.** `src/telemetry.ts` exports `withCommandTelemetry`, `withRootSpan`, `withSpan` (3-arg `(op, name, fn)` and 4-arg `(op, name, attrs, fn)` overloads), `captureWarning`, `captureException`, `errorMessage`, `sanitizedErrorMessage`. `src/utils/deploy/phase.ts` exports `withDeployPhase`. `src/cli-runtime.ts` exports `runCliCommand` — every command's `.action()` body should be one `runCliCommand(name, options, async () => { ... })` call. The memory watchdog is ON by default for every command (see the Runtime / memory invariant below — do not opt out); `hardExit` defaults to true and is currently disabled only for `init` (its event loop drains naturally after `destroyConnection()` + the QR login-adapter destroy).
 - **Dashboards** are JSON snapshots under `sentry/dashboards/<id>.json`: `2143100` (Health, prod filter `!cli.tag:e2e-*`), `2216067` (Failures), `2216096` (E2E Health, inverse filter `cli.tag:e2e-*`).
 - **Workflow:** run `./sentry/backup-dashboards.sh` BEFORE any change. Use `./sentry/patch-dashboard.py <id> <patch.json>` for surgical edits or `./sentry/create-dashboard.py <payload.json>` for new dashboards. PUT replaces the whole widget list — backup first. Don't include a `projects` field in POST payloads.
 - **E2E tagging:** every spawn from `e2e/cli/helpers/dot.ts` injects `DOT_TAG=e2e-local` (fallback), `DOT_TELEMETRY=1`, and `DEPLOY_TAG=e2e-cli-local` (derived from `DOT_TAG` with an `e2e-cli-` prefix). `tools/e2e-local.sh` overrides `DOT_TAG` to `e2e-local-{smoke|pr|nightly}`; CI sets `DOT_TAG=e2e-ci-{pr|nightly|dispatch}`. The `e2e-cli-` prefix on `DEPLOY_TAG` distinguishes our E2E traffic from bulletin-deploy's own. Production health widgets filter cleanly via `!cli.tag:e2e-*`.
@@ -112,13 +112,15 @@ These aren't self-evident from reading the code and have bitten us before. Treat
 
 # Product context: playground.dot
 
-Source: Playground Full Spec v0.12, May 2026. Team: Ionut (TL), Rebecca (PM), Charles, Utkarsh, Todor, Reinhard, Sveta (Design), Karim (Dept), RevX team (parallel). Kanban: https://github.com/orgs/paritytech/projects/278.
+Source: Playground Full Spec v0.31, June 2026. Team: Ionut (TL), Rebecca (PM), Charles, Utkarsh, Todor, Reinhard, Sveta (Design), Karim (Dept), RevX team (parallel). Kanban: https://github.com/orgs/paritytech/projects/278.
 
 ## What it is
 
 playground.dot is a mobile-first quest platform for the Web3 Summit Developer Lab (18–19 June 2026, Berlin). A developer scans a QR or visits the URL, picks a tutorial or sample app, mods it with AI help, and deploys their own version live on Polkadot Hub — target time-to-deploy is ~30 minutes from a cold start, with no prior Polkadot experience.
 
 **V1 is the only active build target.** V2+ are directional ideas — do not implement unless an issue or PR explicitly requests it.
+
+**North-star KPI (Gav):** quality of human interactions and engagement. Fewer apps is fine — total app count is a secondary metric. A smaller registry of quality apps beats a large registry padded with spam.
 
 ## App structure
 
@@ -137,8 +139,8 @@ Three tabs in the playground-app (not a single "registry browser"). All three ar
 | Repo | Role |
 |---|---|
 | `paritytech/playground-app` | Registry + Playground tab + Profile |
-| `paritytech/playground-cli` (this repo) | `dot` CLI |
-| `paritytech/Rock-Paper-Scissors` | The Stadium tutorial (4 levels) |
+| `paritytech/playground-cli` (this repo) | playground CLI (binary: `playground`, short alias `pg`) |
+| `paritytech/Rock-Paper-Scissors` | Rock Paper Scissors tutorial (4 levels) |
 | `paritytech/playground-app-template` | Blank-canvas starter |
 | `paritytech/product-sdk` | Publishes `@parity/product-sdk-*` |
 | `paritytech/triangle-js-sdks` | Publishes `@novasamatech/host-api` + `@novasamatech/product-sdk` (TrUAPI) — separate from the Parity SDK |
@@ -149,10 +151,10 @@ Three tabs in the playground-app (not a single "registry browser"). All three ar
 | Component | Owned by | Role |
 |---|---|---|
 | **playground-app** | Frontend/contract team | Three tabs, App Detail Page, publish pipeline |
-| **`dot` CLI** (this repo) | CLI team | Local IDE path: `dot init`, `dot mod`, `dot build`, `dot deploy --playground`, `dot logout`, `dot update` |
-| **RevX** | Leo / RevX | Browser IDE; opens via `revx.dev/editor?mod=<domain>` (no quest param) |
-| **Tutorial** | Todor | The Stadium (RPS, 4 levels, ~30 min) |
-| **Sample apps** (~4 for V1, ≥10 for V2) | Various | Each is its own repo with `setup.sh` + `.claude/skills/`. Quest ideas live in the README — no `quests.json`. The Ballot is the first confirmed sample. |
+| **playground CLI** (this repo) | CLI team | Local IDE path: `playground init`, `playground mod`, `playground build`, `playground deploy --playground`, `playground decentralise`, `playground logout`, `playground update`. `pg` is interchangeable everywhere (`pg init` == `playground init`). |
+| **RevX** | Talles / RevX | Browser IDE; opens via `revx.dev/editor?mod=<domain>&quest=<level>` (`quest=` for tutorial only) |
+| **Tutorial** | Todor | Rock Paper Scissors (4 levels, ~30 min) |
+| **Sample apps** (~4 for V1, ≥10 for V2) | Various | Each is its own repo with `setup.sh` + `.claude/skills/`. Quest ideas live in the README — no `quests.json`. Feedback Board (Todor) is built; The Ballot, Kudos, Countdown, Pact are candidates. |
 | **`@parity/product-sdk-*`** | Parity platform | All chain interactions. Depends on Nova Spektr's `@novasamatech/host-api` + `@novasamatech/product-sdk` (TrUAPI). |
 | **Bulletin Chain** | Bulletin/infra | Decentralised storage for app metadata, icons, assets. Mainnet live 7 May 2026. |
 | **DotNS** | DotNS team | `.dot` domain reservation during publish. |
@@ -160,7 +162,7 @@ Three tabs in the playground-app (not a single "registry browser"). All three ar
 
 ## Network
 
-**Current:** Paseo Next v2 (`ACTIVE_TESTNET_ENV = "paseo-next-v2"` in `src/config.ts`).
+**Current:** Paseo Next v2 — migrated from PreviewNet (`ACTIVE_TESTNET_ENV = "paseo-next-v2"` in `src/config.ts`). Bulletin Chain went live on Polkadot mainnet 7 May 2026.
 
 **Summit network:** the event itself runs on a **Summit-specific closed devnet** operated by Parity. All participants get pre-allocated allowances — **no storage or PGAS constraints during the event**. The devnet switches off at the closing ceremony and apps cease to exist. "Save your repo to GitHub" is the consistent message. **Don't hardcode "Paseo Next v2" as the permanent network** — the Summit devnet is a separate deployment, gated by `src/config.ts::CONFIGS`.
 
@@ -175,7 +177,7 @@ Sign-in is **never** described as "wallet" in the product — it's an **account*
 3. The session key is pre-loaded via a single `host_request_resource_allocation([BulletinAllowance, StatementStoreAllowance, SmartContractAllowance])` call: one authorisation dialog, then the session flows.
 4. From then until logout, publish + on-chain interactions are signed by the session key. The user is never asked to top up, fund, or acquire tokens.
 
-`dot logout` signs out, notifies the mobile app, and clears the local session.
+`playground logout` signs out, notifies the mobile app, and clears the local session.
 
 **The CLI must not present fee-acquisition UX.** If you find yourself designing a "buy tokens" or "top up" flow, something has gone wrong upstream. Session keys are confirmed kept for Summit — without them every action needs phone approval and batching breaks PGAS.
 
@@ -189,7 +191,7 @@ Sign-in is **never** described as "wallet" in the product — it's an **account*
 
 Budget is sufficient for ~180–200 transactions across 2 days. PGAS claim path is **v5 extrinsic only** (mobile-only); spending PGAS is v4 and works everywhere. **Batching transactions breaks PGAS fee payment** — the publish flow must remain sequential individual transactions.
 
-Summit devnet allowances are pre-allocated. Vouchers, soft-limit messaging, Bulletin expiry countdown UI, and `dot voucher` are all **removed from V1** — don't reintroduce.
+Summit devnet allowances are pre-allocated. Vouchers, soft-limit messaging, Bulletin expiry countdown UI, and `playground voucher` are all **removed from V1** — don't reintroduce.
 
 ## The publish flow (5 steps, all paid by the session key)
 
@@ -198,31 +200,35 @@ Summit devnet allowances are pre-allocated. Vouchers, soft-limit messaging, Bull
 | 1 | Upload frontend assets + metadata to Bulletin | "Uploading to Bulletin..." |
 | 2 | Reserve `.dot` domain on Polkadot Hub | "Registering your .dot domain..." |
 | 3 | Register on the playground registry | "Publishing to playground registry..." |
-| 4 | Link app to user account | "Linking to your account..." |
-| 5 | Generate a shareable link | "Your app is live!" |
+| 4 | Live URL ready | "Your app is live at `yourapp.dot.li`." |
+| 5 | Share link ready | "Share: `playground.dot/app/yourapp.dot`" (copyable) |
+
+Steps 4 and 5 are the two links the user copies/pastes to share — the live `.dot.li` Bulletin URL (to *open* the app) and the playground detail page deep link (to let others *mod* it). Internally Bulletin upload and registry publish run in parallel; the user-facing pipeline preserves the 5-tick mental model.
 
 Plain-English error messages — never hex revert codes. Retries are safe: Bulletin uploads dedupe by content, DotNS skips if already owned, registry updates existing entry. Re-deploys show "Updating myapp.dot", not "Publishing myapp.dot". Account switch mid-publish aborts with `Account changed mid-publish — please re-run from the new account`.
 
+**Current state vs spec.** Pipeline runs end-to-end, but only 4 statuses surface in the UI today (`preparing` / `uploading` / `publishing` / `done`); the spec's 5 named steps aren't all distinctly labelled yet. Treat the table above as target, not current implementation.
+
 **Publish validation (V1):** domain uniqueness (DotNS contract, first on-chain tx wins) and required fields. Image format/size limits deferred to V2.
 
-**Post-deploy CLI output target:** live URL (`yourapp.dot.li`) + playground detail link + share CTA ("Share your app — let others mod it") + sovereignty line ("Your app is live on Bulletin Chain, registered on Polkadot Hub, accessible at yourapp.dot.li. Nobody controls this but you.") + name reveal ("You're live as swift-cosmic-builder. Change your name in playground.dot → My Profile.") + moddable nudge + docs link.
+**Post-deploy CLI output target:** live URL (`yourapp.dot.li`) + playground detail link + share CTA ("Share your app — let others mod it") + sovereignty line ("Your app is live on Bulletin Chain, registered on Polkadot Hub, accessible at yourapp.dot.li. Nobody controls this but you.") + name reveal ("You're live as [current display name]. To set a different username for playground.dot, go to My Profile in playground.dot.") + moddable nudge + docs link.
 
 ## Content tiers
 
 Three tiers share the same contract; the frontend differentiates via pinning + App Detail Page variant.
 
-**Tier 1 — The Stadium tutorial.** Single repo (`paritytech/Rock-Paper-Scissors`), one app entry, pinned.
+**Tier 1 — Rock Paper Scissors tutorial.** Single repo (`paritytech/Rock-Paper-Scissors`), one app entry, pinned. Decentralised Rock Paper Scissors built by Todor. ~30 min total across all levels.
 
-| Level | Name | Scope | XP | Mobile |
-|---|---|---|---|---|
-| 1 | Local Challenger | Mod UI/theming. No contract changes | 25 | ✅ |
-| 2 | On-Chain Record | Save game results to Bulletin | 25 | Maybe via RevX (pending) |
-| 3 | The Leaderboard | Deploy leaderboard smart contract | 25 | ❌ laptop required |
-| 4 | Multiplayer | P2P via Statement Store | 25 | ❌ laptop required |
+| Level | Name | Scope | Mobile |
+|---|---|---|---|
+| 1 | Local Challenger | Mod UI/theming. No contract changes | ✅ Fully supported |
+| 2 | On-Chain Record | Save game results to Bulletin | ✅ RevX (no contracts — frontend only) |
+| 3 | The Leaderboard | Deploy leaderboard smart contract | ❌ CLI + laptop only (RevX dropped Solidity/Rust support) |
+| 4 | Multiplayer | P2P via Statement Store. Challenge via link/QR | ❌ CLI + laptop only |
 
-Total **100 XP**. Outstanding RPS-repo fix: `quests.json` shows 50/100/150/200 = 500 XP; must be 25/25/25/25. Confirm with Todor.
+**XP:** 100 XP awarded on the user's first-ever deploy (deploy #1 on the account), 50 XP on the second. In practice the first deploy will almost always be the tutorial deploy. After that, deploys earn 0 XP — reward shifts to social signal (stars + mods received). See CR6 in the XP section. IslandPortal popup framing should say "your first deploy earns 100 XP" (not "tutorial = 100 XP") — the award is on deploy #1 regardless of source.
 
-**Tier 2 — Sample apps** (~4 V1, ≥10 V2). Each is its own repo, pinned. **No `quests.json`** — quest ideas live in the README. 10 XP per first deploy per new domain. Confirmed V1: **The Ballot** (PoP-gated polling). Recommended V1 priorities (fastest to build): Dot.link, Kudos, Countdown, Proof Board. Full candidate list maintained by Rebecca.
+**Tier 2 — Sample apps** (~4 V1, ≥10 V2). Each is its own repo, pinned. **No `quests.json`** — quest ideas live in the README. Once the user has used their two first-deploy bonuses, sample app deploys earn 0 XP (see XP section). **Feedback Board** (Todor) is built. The Ballot, Kudos, Countdown, Pact are candidates — 3 more sample apps need commissioning + builders.
 
 Sample app spec: start from `playground-app-template`, ship a README (quest ideas + SDK packages + key files), idempotent `setup.sh`, `.claude/skills/app-context.md` (~10 lines). Must be moddable (public GitHub). Size limit: one Bulletin chunk (~10 MB, TBC). Naming `sample-<name>-app`.
 
@@ -232,44 +238,84 @@ The empty/starter template (`paritytech/playground-app-template`) is **pinned al
 
 ## XP and stars
 
-Points are renamed to **XP** throughout V1 (aligns with design).
+Points are referred to as **XP** throughout V1.
 
 **XP = leaderboard score (Top Builders).** Stored on-chain as a per-account running balance. XP only goes up.
 
-| Action | XP | Notes |
+| Action | XP displayed | Raw contract | Notes |
+|---|---|---|---|
+| First-ever deploy | 100 | 10 | Awarded once per account when `deploy_count == 1`. In practice the user's tutorial deploy (the structured first step). Tracked via per-account `deploy_count` counter on the registry — see CR6. |
+| Second-ever deploy | 50 | 5 | Awarded once per account when `deploy_count == 2`. In practice the user's first solo / non-tutorial app. |
+| Subsequent deploys | 0 | 0 | Reward shifts entirely to social signal (stars + mods received). Keeps the Apps tab usable as a discovery surface. |
+| Moddable deploy bonus | 0 | 0 | No bonus; the incentive to be moddable is the much larger "your app is modded" payout. |
+| Star received | 10 | 1 | Per star awarded to your app. |
+| Someone mods your app | 50 | 5 | Strongest single-signal award. Dedupe per `(modder, source_domain)`. |
+
+**Why first-N-deploys instead of a tutorial flag.** Earlier scoring used a per-deploy `is_tutorial: bool` flag to award 100 XP for tutorial completion. The flag was gameable — any caller hitting the contract directly could set it `true` and farm 100 XP per deploy. The new counter approach is ungameable on the contract side (no flag to lie about) and lands almost the same outcome: deploy #1 is in practice the tutorial deploy, deploy #2 is the user's first solo app. Anything in the code/docs referring to a "tutorial flag" or `is_tutorial` field is stale — the replacement is a per-account `deploy_count` on the registry.
+
+The contract stores raw values; UI applies a uniform 10× multiplier on display. CLI output that surfaces XP should match — multiply contract reads by 10 before showing the user.
+
+**Contract scoring constants — pending v14 redeploy.** CR1 drops `launch_delta` to 0 (currently `2 + if moddable { 1 } else { 0 }`) and bumps your-app-is-modded from raw 1 to raw 5. CR6 adds the per-account `deploy_count` for the first-N bonuses. Without these landing in the v14 redeploy, deploys still earn 20 XP each and modded apps earn 10 XP per mod — the prize behaviour won't match what the spec promises.
+
+**Stars = what users award.** Binary, one-way, permanent. Cumulative count displayed (never average X.X / 5). Self-starring forbidden at the contract level. Unlimited per user. Each star earns the app owner 10 XP.
+
+**CR2 status: `unstar` is still in the contract source AND the UI still has `handleUnstar`.** Spec position: stars should be one-way / permanent — the unstar path is a points-removal griefing vector (much easier to organise removing points from a competitor than awarding them). Both contract and UI changes pending.
+
+**`modded_from` is a transient `publish()` parameter, BUT lineage IS recorded on-chain.** v11 of the registry added `get_lineage(start, count)` / `get_lineage_count()`: each `(child, source)` edge is recorded in `lineage_at` with `lineage_recorded` per-domain dedupe. The CLI passes `modded_from` to award the "your app is modded" XP to the source owner and update `mod_credited`, then the contract also writes the lineage edge. The "Modded from: domain01.dot" string rendered on the App Detail Page still reads from the off-chain Bulletin metadata blob — pick whichever fits the call site.
+
+**Leaderboard is V1.** Top Builders reads `get_top_builders` and applies the 10× display multiplier. "Most starred" and "most modded" sort options on the Apps grid are V2 (in progress, on-chain sort indexes — Reinhard).
+
+## Prize logistics
+
+~$2,000 main pool, split four ways at $500 each, plus a small narrative "Spark" prize:
+
+| Prize | Awarded for | Determined by |
 |---|---|---|
-| Tutorial level completed | 25 | Max 100. Once per `(account, track_id, quest_id)`. |
-| New app deployed | 10 | First deploy per domain only. |
-| Star received | 10 | Per star awarded to your app. |
-| Someone mods your app | 25 | New in v0.12 — strongest signal. Tracked via `mod_count`. |
+| Top Builder | Highest total XP at closing | On-chain `get_top_builders` |
+| Most Modded App | The single app with highest `mod_count` | On-chain per-app counter |
+| Most Starred App | The single app with highest `star_count` | On-chain per-app counter |
+| Wildcards | Judges' picks for innovative or noteworthy apps | Judges at venue, off-chain |
+| **Spark** (narrative) | Source app at the root of the longest mod chain at closing | Off-chain walk of `modded_from` metadata, or on-chain via `get_lineage`. Small prize (~$50 / merch / recognition); stacks with other prizes. |
 
-**Stars = what users award.** Cumulative total displayed (never average X.X / 5), one-way (can upgrade but cannot remove), self-starring forbidden at contract level, unlimited per user. Each star earns the owner +10 XP. **Binary vs max-2 stars decision pending.**
+Ties on per-app prizes are split equally. No "tutorial completion" verification step — prize eligibility reads directly from on-chain XP and per-app `mod_count` / `star_count`. The first-N-deploys bonuses (CR6) replace the old tutorial-flag mechanic.
 
-Leaderboard UI and "most modded" / "most starred" sort options moved from V1 to V2 in v0.12. The on-chain XP balance is still V1 — venue screens can read it directly.
+## Display names
+
+Precedence (implemented in playground-app via `displayNameForAccount`):
+
+1. **Registry username** — claimed by the user via the in-app `SetUsernameModal`. Stored on the registry contract via `set_username`. Lowercase-normalised, case-insensitive uniqueness enforced.
+2. **Wallet name from host** — the OS-level account label the user set in their Polkadot mobile app. Read via Host API at runtime. No on-chain footprint.
+3. **Truncated H160** — fallback, e.g. `0x4a3b…f2d1`. Used when the user has neither claimed a username nor named the account on their phone.
+
+CLI output that surfaces the user's display name should match the precedence — read the registry first, fall back to wallet name, fall back to truncated H160. The "You're live as [current display name]" line in post-deploy output uses the same lookup.
+
+**V1 prompts to upgrade** (in the playground-app, not CLI): first-star auto-prompt and leaderboard banner. V2 adds polish (#22a-d): auto-prompt SetUsernameModal, leaderboard banner copy, adjective-adjective-noun handle fallback for users with no registry username AND no wallet name (`quiet-curious-otter`-style, stored on Bulletin off-chain), and first-encounter name reveal.
+
+**Out of scope for V1:** adjective-noun name generation (V2 #22c), Bulletin storage for names (V2), first-encounter ceremony reveal moment (V2 #22d). The wallet-name fallback handles the common case; the modal handles the upgrade path.
 
 ## RevX deep-link contract
 
-`revx.dev/editor?mod=<domain>` — `mod=<domain>` required, **no `&quest=` param** (level picker lives inside RevX). Single "Open in RevX" button per app, same for tutorial / sample / participant apps.
+`revx.dev/editor?mod=<domain>&quest=<level>` — `mod=` required; `quest=` only for the tutorial (RevX reads `quests.json`, checks out the right branch, loads the per-level AI skill). Single "Open in RevX" button per app, same for tutorial / sample / participant apps.
 
-RevX downloads source as HTTPS tarball (same as the CLI). After load: PoP auth (QR on desktop, direct on mobile), AI chat pre-loaded with the template's `CLAUDE.md` + Product SDK skills, CLI bridge maps RevX UI actions to `dot build`, `dot deploy --playground`.
+RevX downloads source as HTTPS tarball (same as the CLI). After load: PoP auth (QR on desktop, direct on mobile), AI chat pre-loaded with the template's `CLAUDE.md` + Product SDK skills, CLI bridge maps RevX UI actions to `playground build`, `playground deploy --playground`. RevX should default to working RPC config so testers don't need to manually switch network.
+
+**RevX deep-link prepopulated prompts (built June 2026, V2 #86).** RevX accepts `?prompt=<url-encoded-text>` (clears project, loads starter Rust template, opens `src/starter.rs`, activates `polkavm` skill, auto-submits the prompt). Companion params: `?import=<cid>` (load by Bulletin CID), `?example=<name>`, `?fresh=1`, plus the original `?mod=<domain>`. So an IslandPortal CTA can open RevX with `?prompt=start%20tutorial` and the user is immediately in a building-with-AI state.
 
 ⚠️ **Web container constraint:** the RevX browser web container is Node/TS/JS only — cannot run the IPFS binary. The CLI's Kubo-binary path (see `jsMerkle: false` invariant) blocks RevX's main storage upload until bulletin-deploy's pure-JS merkleizer is fixed.
 
-GitHub login in RevX is currently deactivated pending security review.
+## CLI deep-link contract (`playground mod`)
 
-## CLI deep-link contract (`dot mod`)
+`playground mod` downloads source as an HTTPS tarball via `codeload.github.com` — no git, no `gh`, no clone. Forms: `playground mod` (interactive picker over moddable apps), `playground mod <domain>` (direct). After download, `setup.sh` runs and stays visible/logged. `playground mod` writes the source domain into deploy metadata; at publish time the CLI passes it as the transient `modded_from` parameter to the registry's `publish()`, which awards the source owner the "your app is modded" XP and updates `mod_credited`. The contract also records the lineage edge in `lineage_at` (v11+).
 
-`dot mod` downloads source as an HTTPS tarball — no git, no `gh`, no clone. Forms: `dot mod` (interactive picker over moddable apps), `dot mod <domain>` (direct). After download, `setup.sh` runs and stays visible/logged. `dot mod` writes the source domain to local metadata, passed at deploy time so the registry can store "Modded from: [domain]". *Modded-from metadata capture is not yet built (V1 P0).*
-
-Subsequent commands: `dot build` (auto-detects Rust/Solidity/EVM + frontend, picks the package manager), `dot deploy --playground` (full 5-step pipeline — **should default to moddable**; current code defaults non-moddable, needs fixing).
+Subsequent commands: `playground build` (auto-detects Rust/Solidity/EVM + frontend, picks the package manager), `playground deploy --playground` (full 5-step pipeline). The moddable-by-default fix (#24) is V1 P0 — current code defaults non-moddable and Session 02 testers (Will, others) hit `--moddable requires a GitHub origin` and were stopped from deploying.
 
 ## Moddable default flow
 
-`dot deploy --playground` **should default to moddable** (current code defaults non-moddable — bug). The spec-level intent is to read an existing public GitHub origin, deploy moddable automatically, and prompt only if missing. **The CLI itself never invokes `gh`** (see invariants above) — that's the playground-app's job, not the CLI's. Non-moddable apps still get DotNS + Bulletin links; they just can't be cloned.
+`playground deploy --playground` should default to moddable. Current code defaults non-moddable — Session 02 testers hit `--moddable requires a GitHub origin` and were blocked from deploying. The spec-level intent is to read an existing public GitHub origin, deploy moddable automatically, and prompt only if missing. **The CLI itself never invokes `gh`** (see invariants above) — that's the playground-app's job, not the CLI's. Non-moddable apps still get DotNS + Bulletin links; they just can't be cloned.
 
 ## quests.json (tutorial only)
 
-In v0.12 only the tutorial ships a `quests.json`. Sample apps don't.
+Only the tutorial ships a `quests.json` — it's the manifest RevX reads to check out per-level branches and load per-level AI skill files (`.claude/skills/level-N-*.md`). Sample apps do NOT have a `quests.json` — quest ideas in their README are plain text inspiration. The CLI `--quest` flag was removed because the picker happens inside the editor (RevX's QuestPickerDialog or `playground mod`'s SetupScreen), not because quests are gone.
 
 ```json
 {
@@ -277,7 +323,6 @@ In v0.12 only the tutorial ships a `quests.json`. Sample apps don't.
   "track_id": "unique-track-id",
   "title": "App Name",
   "description": "Brief description",
-  "total_points": 100,
   "quests": [
     {
       "id": "quest-id",
@@ -287,7 +332,6 @@ In v0.12 only the tutorial ships a `quests.json`. Sample apps don't.
       "branch": "quest/branch-name",
       "required_tools": ["dot-cli"],
       "ai_skill_hints": [".claude/skills/skill-file.md"],
-      "points": 25,
       "teaches": ["concept 1", "concept 2"],
       "summary": "What the developer will do and mod",
       "acceptance": ["Specific, testable criterion 1", "..."]
@@ -296,19 +340,29 @@ In v0.12 only the tutorial ships a `quests.json`. Sample apps don't.
 }
 ```
 
-The tutorial repo also ships `setup.sh` + `.claude/skills/`. app#101 propagates generic Product SDK skills into all templates and sample apps automatically.
+The tutorial repo also ships `setup.sh` + `.claude/skills/`. Generic Product SDK skills are propagated into templates and sample apps via `playground-app-template`.
 
 ## V1 CLI feature scope
 
-P0 / P1:
-- `dot init` — first-time setup, QR auth, session key, dependency install. Parallelised dep install (~3 min saving) not yet built.
-- `dot mod` — HTTPS tarball, interactive picker, source-domain capture (not yet built, V1 P0).
-- `dot build` — auto-detect Rust/Solidity/EVM + frontend.
-- `dot deploy --playground` — full 5-step pipeline; default-moddable bug fix outstanding.
-- `dot logout`, `dot update` (works via npm for RevX).
-- Plain-English error messages for all common on-chain failures (replacement tables in playground-app's CLAUDE.md / spec).
+- `playground init` — first-time setup, QR auth, session key, dependency install (login + toolchain run concurrently), funding, account mapping, Bulletin allowance, optional playground username claim. Alice grants 1000 tx / 100MB. Alice sends 10 PAS if balance < 1 PAS. `Revive.map_account` signed by user.
+- `playground mod` — HTTPS tarball via `codeload.github.com`, interactive picker over moddable apps, source-domain capture, moddable preflight check.
+- `playground build` — auto-detect Rust/Solidity/EVM + frontend, picks the package manager.
+- `playground deploy --playground` — full 5-step pipeline. Flags: `--signer dev|phone`, `--domain`, `--buildDir`, `--no-build`, `--playground`, `--private`, `--moddable`/`--no-moddable`, `--suri`, `--env` (defaults to `paseo-next-v2`).
+- `playground contract` — contract install + deploy.
+- `playground decentralise <url>` (CLI v0.26.0+) — point at a live static site URL (e.g. a GitHub Pages page), get back a `.dot` URL hosted on Bulletin. Interactive TUI: URL → signer → name → publish to Bulletin + .dot. Optional `--playground` flag also publishes to the playground registry. Powers the IslandPortal "Launch your first .dot site" quest on the Playground tab. Note: spelling is `decentralise` (British, matches spec); some earlier code references `decentralize`.
+- `playground logout`, `playground update` (self-update from GitHub releases).
+- **Signer behaviour:** `--signer dev` requires 0-1 phone approvals (Alice signs); `--signer phone` requires 3-4. Interactive prompt if omitted.
+- **`--env` flag** defaults to `paseo-next-v2`. Other envs throw "not supported" until wired into `CONFIGS`.
+- Plain-English error messages for all common on-chain failures. Session 02 raw-error blockers: PoP/DotNS ~100-word unrecoverable error, chunk-verification `Missing CIDs: bafkrei...` mid-deploy, raw npm EEXIST and JSON Parse EOF errors.
+- Mobile signing hang detection — inline fallback prompt if mobile signing has no response after N seconds: "Mobile signing hasn't responded — retry, or use a dev signer? [y/N]". (V2 — #21b)
+- Up-front phone approval count on `playground deploy`: "This will need 3 approvals on your phone — keep it ready." (V2 — #21c)
+- `playground mod` post-clone UX — auto-`cd` into cloned dir or surface a clear copyable `cd <name>` line; detect when `playground deploy` is run from outside a project and print a helpful message. (V2 — #21a)
 
-**Removed from V1, do not reintroduce:** `dot voucher`, conditional voucher prompt at `dot init`, soft-limit communication, Bulletin expiry countdown / two-week expiry narrative.
+**Removed from V1, do not reintroduce:** `playground voucher`, conditional voucher prompt at `playground init`, soft-limit communication, Bulletin expiry countdown / two-week expiry narrative.
+
+## CLI binary name (closed)
+
+Closed in spec v0.25. Binary is **`playground`** with short alias **`pg`** — both interchangeable (`playground init` == `pg init` for every subcommand). Old `dot` binary no longer installed. CLI v0.27.0 (1 June 2026). Old code paths, comments, file/dir names referring to `dot` should be renamed opportunistically; user-facing strings ARE renamed in current code per the Session 02 sweep.
 
 ## Vocabulary the product uses
 
@@ -319,9 +373,9 @@ CLI output, error messages, and command names should follow:
 | Taking on a challenge | accept a quest / join a quest | try / attempt / do |
 | Modifying an app | mod (verb and noun) | remix / fork / clone |
 | The modified version | your mod / your app | your fork / your remix |
-| Full deploy + publish | `dot deploy --playground` | dot ship |
+| Full deploy + publish | `playground deploy --playground` | dot ship |
 | Publishing to the registry | deploy / publish | submit / upload / release |
-| The structured tutorial | tutorial / The Stadium | tutorial track / tutorial quest |
+| The structured tutorial | Rock Paper Scissors tutorial / the tutorial | The Stadium / Polkadot Games Tutorial |
 | Open-ended modding challenge | quest idea | hackathon / challenge |
 | Working apps with quest ideas | sample apps | templates / starter apps |
 | User identity | account | wallet |
@@ -329,16 +383,19 @@ CLI output, error messages, and command names should follow:
 | Host ↔ product transport layer | TrUAPI | TruAPI / Host API / triangle-js-sdk / host-api |
 | App others can mod | **moddable** (two d's) | modable (one d) |
 | Leaderboard score | **XP** | points (legacy term) |
+| The registry browser tab | **Apps** | dAppStore / store / dApp store |
+| The command-line tool | playground CLI (binary `playground`, alias `pg`) | DOT CLI / Polkadot CLI / the dot CLI |
 
 ## Out of scope (per spec)
 
 - Building from scratch (entry is always tutorial / sample app / empty starter).
-- Multiple tutorial tracks (The Stadium is the only one).
+- Multiple tutorial tracks (Rock Paper Scissors is the only structured tutorial).
 - DeFi quests (regulatory).
-- Permanent deletion by owners (visibility toggle only).
+- Permanent deletion by owners (visibility toggle only; admin hard delete is admin-only).
 - Account creation outside the Polkadot app / PoP flow.
 - Contract-modding on mobile (Level 1 / UI-only quests on phone).
 - Chat Extensions sharing.
-- Vouchers / `dot voucher` / soft-limit messaging / Bulletin expiry countdown UI.
-- Account status component (#67) — parked, intentional given the devnet.
+- Vouchers / `playground voucher` / soft-limit messaging / Bulletin expiry countdown UI.
+- Account status component — parked, intentional given the devnet.
 - DOT airdrop as a W3S mechanism.
+- Display name generation — no adjective-noun generator, no Bulletin storage for names, no first-encounter ceremony.

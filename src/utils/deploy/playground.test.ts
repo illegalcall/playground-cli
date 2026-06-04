@@ -28,7 +28,7 @@ const { captureWarningMock, withSpanMock, bulletinStorageSigner, getBulletinAllo
 
 // Mock the metadata upload path so we never actually touch the network.
 // The mock returns a fake CID that publish() treats as the metadata CID.
-vi.mock("@parity/product-sdk-bulletin", () => ({
+vi.mock("@parity/product-sdk-cloud-storage", () => ({
     calculateCid: vi.fn(async () => ({ toString: (): string => "bafymeta" })),
 }));
 vi.mock("@parity/product-sdk-tx", () => ({
@@ -561,6 +561,33 @@ describe("publishToPlayground", () => {
             true,
             true,
         );
+    });
+
+    it("forwards moddedFrom captured by `dot mod` in dot.json to registry.publish", async () => {
+        const dir = makeTmpDir();
+        try {
+            writeFileSync(join(dir, "dot.json"), JSON.stringify({ moddedFrom: "original.dot" }));
+            await publishToPlayground({
+                domain: "my-mod",
+                publishSigner: fakeSigner,
+                repositoryUrl: null,
+                cwd: dir,
+            });
+            expect(publishTx).toHaveBeenCalledWith(
+                "my-mod.dot",
+                "bafymeta",
+                1,
+                {
+                    isSome: false,
+                    value: "0x0000000000000000000000000000000000000000",
+                },
+                "original.dot",
+                false,
+                false,
+            );
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 
     it("retries up to 3 times on registry publish failure", async () => {

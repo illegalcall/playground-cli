@@ -20,34 +20,63 @@
 import { ContractManager, type CdmJson } from "@parity/product-sdk-contracts";
 import { ss58Encode } from "@parity/product-sdk-address";
 import { paseo_asset_hub } from "@parity/product-sdk-descriptors/paseo-asset-hub";
-import { getDevPublicKey } from "@parity/product-sdk-tx";
+import type { PolkadotClient } from "polkadot-api";
 import type { ResolvedSigner } from "./signer.js";
 import {
     PLAYGROUND_REGISTRY_CONTRACT,
     suppressReviveTraceNoise,
-    withRequiredLiveContractAddresses,
+    withoutReviveTraceNoise,
 } from "./contractManifest.js";
 
-import cdmJson from "../../cdm.json";
+import cdmJsonRaw from "../../cdm.json";
 
 /**
- * Stable origin used for read-only registry queries (`dot mod` and friends).
- * Derived from Alice's dev pubkey so it stays consistent across runs without
- * dragging the user's product account into the call. Revive query nodes
- * accept any SS58 as origin for read-only dry-runs.
+ * The `cdm.json` import is typed wide by TS (`"latest"` widens to `string`,
+ * hex addresses to `string`), which doesn't match the SDK's flat `CdmJson`
+ * shape. Assert through `unknown` once here so every call site is typed.
  */
-const READ_ONLY_QUERY_ORIGIN = ss58Encode(getDevPublicKey("Alice"));
+const cdmJson = cdmJsonRaw as unknown as CdmJson;
 
-async function loadManifest(
-    rawClient: Parameters<typeof ContractManager.fromClient>[1],
+/**
+ * Stable origin used for read-only registry queries (`playground mod` and
+ * friends): pallet-revive's own keyless pallet account, mirroring
+ * `Pallet::<T>::account_id()` — `PalletId(*b"py/reviv").into_account_truncating()`,
+ * i.e. the PalletId `TYPE_ID` (`b"modl"`) + `b"py/reviv"` + 20 trailing zero
+ * bytes. This is the same fallback `@parity/product-sdk-contracts` uses when
+ * no origin is configured (its `QUERY_FALLBACK_ORIGIN` isn't exported, so we
+ * derive the identical bytes here — `5EYCAe5ij…`). We still pass it explicitly
+ * as `defaultOrigin` so the SDK's per-query "No origin configured" warning
+ * never fires inside the TUI. Revive query nodes accept any SS58 as origin
+ * for read-only dry-runs; this one is semantically neutral, not tied to a dev
+ * seed, and always exists on chain.
+ */
+const REVIVE_PALLET_PUBLIC_KEY = new Uint8Array(32);
+REVIVE_PALLET_PUBLIC_KEY.set(new TextEncoder().encode("modlpy/reviv"));
+const READ_ONLY_QUERY_ORIGIN = ss58Encode(REVIVE_PALLET_PUBLIC_KEY);
+
+/**
+ * Build a ContractManager whose contract ADDRESSES are resolved live from the
+ * CDM meta-registry (`cdmJson.registry`) — never from the snapshot. ABIs still
+ * come from the snapshot. This is the same registry address and `"latest"`
+ * dependency the playground-app resolves, so both ends always talk to the same
+ * playground-registry contract even when either repo's snapshot is stale.
+ *
+ * `fromLiveClient`'s internal `getAddress` dry-runs hit the same Revive path
+ * that emits the known `ReviveApi_trace_call` incompatibility noise on Paseo
+ * Asset Hub, so the resolution is wrapped in `withoutReviveTraceNoise`.
+ */
+async function liveManager(
+    rawClient: PolkadotClient,
     origin: string,
-): Promise<CdmJson> {
+    signer?: ResolvedSigner,
+): Promise<ContractManager> {
     try {
-        return await withRequiredLiveContractAddresses(
-            cdmJson,
-            rawClient,
-            [PLAYGROUND_REGISTRY_CONTRACT],
-            { defaultOrigin: origin },
+        return await withoutReviveTraceNoise(() =>
+            ContractManager.fromLiveClient(cdmJson, rawClient, paseo_asset_hub, {
+                libraries: [PLAYGROUND_REGISTRY_CONTRACT],
+                defaultOrigin: origin,
+                ...(signer ? { defaultSigner: signer.signer } : {}),
+            }),
         );
     } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -63,15 +92,8 @@ async function loadManifest(
  * (e.g. `registry.publish.tx(...)`). Caller is responsible for providing a
  * funded + mapped user signer.
  */
-export async function getRegistryContract(
-    rawClient: Parameters<typeof ContractManager.fromClient>[1],
-    signer: ResolvedSigner,
-) {
-    const manifest = await loadManifest(rawClient, signer.address);
-    const manager = await ContractManager.fromClient(manifest, rawClient, paseo_asset_hub, {
-        defaultSigner: signer.signer,
-        defaultOrigin: signer.address,
-    });
+export async function getRegistryContract(rawClient: PolkadotClient, signer: ResolvedSigner) {
+    const manager = await liveManager(rawClient, signer.address, signer);
     return suppressReviveTraceNoise(manager.getContract(PLAYGROUND_REGISTRY_CONTRACT));
 }
 
@@ -82,15 +104,10 @@ export async function getRegistryContract(
  * so the command doesn't need the user to be logged in / mapped first.
  *
  * Do NOT call `.tx()` on the returned contract — there is no signer wired in,
- * and `defaultOrigin` is Alice, so any submission would either crash or be
- * misattributed.
+ * and `defaultOrigin` is the keyless pallet-revive account, so any submission
+ * would either crash or be misattributed.
  */
-export async function getReadOnlyRegistryContract(
-    rawClient: Parameters<typeof ContractManager.fromClient>[1],
-) {
-    const manifest = await loadManifest(rawClient, READ_ONLY_QUERY_ORIGIN);
-    const manager = await ContractManager.fromClient(manifest, rawClient, paseo_asset_hub, {
-        defaultOrigin: READ_ONLY_QUERY_ORIGIN,
-    });
+export async function getReadOnlyRegistryContract(rawClient: PolkadotClient) {
+    const manager = await liveManager(rawClient, READ_ONLY_QUERY_ORIGIN);
     return suppressReviveTraceNoise(manager.getContract(PLAYGROUND_REGISTRY_CONTRACT));
 }
